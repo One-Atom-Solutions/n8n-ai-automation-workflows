@@ -1,0 +1,1374 @@
+{
+  "name": "AP Invoice Guardian - invoice intake, fraud checks & approval",
+  "nodes": [
+    {
+      "parameters": {
+        "event": "messageReceived",
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment (filename:pdf OR filename:png OR filename:jpg OR filename:jpeg)"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "51300fcd-5fb7-576b-baf6-5f8a60c95248",
+      "name": "Gmail Trigger – New invoice email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pull every PDF / image attachment out of the incoming emails (one item per file).\r\n    const out = [];\r\n    const items = $input.all();\r\n    for (let i = 0; i < items.length; i++) {\r\n      const it = items[i];\r\n      const bin = it.binary || {};\r\n      for (const key of Object.keys(bin)) {\r\n        const b = bin[key];\r\n        const mt = String(b.mimeType || '').toLowerCase();\r\n        if (!(mt.includes('pdf') || mt.startsWith('image/'))) continue;\r\n        const buf = await this.helpers.getBinaryDataBuffer(i, key);\r\n        const from = it.json.from && it.json.from.value && it.json.from.value[0];\r\n        out.push({\r\n          json: {\r\n            messageId: it.json.id,\r\n            from: from ? from.address : String((it.json.from && it.json.from.text) || ''),\r\n            fromName: from ? from.name : '',\r\n            subject: it.json.subject || '',\r\n            receivedAt: it.json.date || new Date().toISOString(),\r\n            fileName: b.fileName || key,\r\n            mimeType: mt.includes('pdf') ? 'application/pdf' : mt,\r\n            sizeKb: Math.round(buf.length / 1024),\r\n            file_b64: buf.toString('base64'),\r\n          },\r\n        });\r\n      }\r\n    }\r\n    if (!out.length) return [{ json: { noAttachment: true } }];\r\n    return out;"
+      },
+      "id": "95bc0042-a564-e633-3822-4d6722bbc038",
+      "name": "Extract invoice attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9b346841-8f28-87e2-ebd5-2db9485cb276",
+              "leftValue": "={{ !$json.noAttachment }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "da2cad93-f415-db6f-70d9-94b78b6fc1eb",
+      "name": "Invoice file found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        170
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "d9867d5b-044b-810b-9720-e9f62349fe93",
+      "name": "Skip – no invoice file",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fdf96406-f2eb-1494-3cac-22bb28db4076",
+              "name": "sheetId",
+              "value": "PASTE_GOOGLE_SHEET_ID_HERE",
+              "type": "string"
+            },
+            {
+              "id": "5977e0bd-a0e6-4c5a-d180-dd1f58b383d8",
+              "name": "ledgerTab",
+              "value": "Ledger",
+              "type": "string"
+            },
+            {
+              "id": "5b180764-9b45-9c0c-e374-c774f765fccf",
+              "name": "approverEmail",
+              "value": "approver@example.com",
+              "type": "string"
+            },
+            {
+              "id": "5f46bfd7-da7d-c4d8-7c5e-9423e5bedcd1",
+              "name": "financeEmail",
+              "value": "finance@example.com",
+              "type": "string"
+            },
+            {
+              "id": "20737700-6a89-7553-c0a3-17018e1b883b",
+              "name": "geminiModel",
+              "value": "gemini-3.5-flash-lite",
+              "type": "string"
+            },
+            {
+              "id": "60784f0a-81c9-fc5a-a350-7393ce6c4814",
+              "name": "autoApproveLimit",
+              "value": 1000,
+              "type": "number"
+            },
+            {
+              "id": "fc0f8449-cace-34cc-7e30-695d39cdc570",
+              "name": "tolerance",
+              "value": 0.02,
+              "type": "number"
+            },
+            {
+              "id": "e46b0cb9-eb22-82cb-1dc4-0f9b5dcf5803",
+              "name": "dupWindowDays",
+              "value": 120,
+              "type": "number"
+            },
+            {
+              "id": "af56035c-d900-be33-1473-63e20f50eb7c",
+              "name": "payDaysBeforeDue",
+              "value": 2,
+              "type": "number"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "ffbe19b2-1e45-2ca3-bd55-1fd758bd7f0a",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9d0f750f-c78c-9f45-62cb-0aea09d3cace",
+              "leftValue": "={{ $json.messageId === undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "d2eed458-227f-d102-b989-edc814093023",
+      "name": "Digest run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const j = $json;\r\n    const prompt =\r\n      'You are an accounts-payable data-extraction engine for a US/UK finance team. ' +\r\n      'Read the attached invoice and return ONLY the JSON that matches the schema. ' +\r\n      'Use null for fields that are not present. Dates must be ISO (YYYY-MM-DD). Amounts are plain numbers without currency symbols. ' +\r\n      'Set states_bank_details_changed to true ONLY if the document says bank/payment details have changed, moved or been updated. ' +\r\n      'confidence is your 0-1 certainty that the extraction is correct.';\r\n    const num = { type: 'NUMBER', nullable: true };\r\n    const str = { type: 'STRING', nullable: true };\r\n    const payload = {\r\n      contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType: j.mimeType, data: j.file_b64 } }] }],\r\n      generationConfig: {\r\n        temperature: 0.1,\r\n        responseMimeType: 'application/json',\r\n        responseSchema: {\r\n          type: 'OBJECT',\r\n          properties: {\r\n            vendor_name: str, invoice_number: str, po_number: str, invoice_date: str, due_date: str,\r\n            currency: { type: 'STRING', nullable: true, description: 'ISO 4217 code such as USD, GBP, EUR' },\r\n            subtotal: num, tax_amount: num, total: num, payment_terms: str,\r\n            line_items: {\r\n              type: 'ARRAY',\r\n              items: { type: 'OBJECT', properties: { description: str, quantity: num, unit_price: num, amount: num } },\r\n            },\r\n            states_bank_details_changed: { type: 'BOOLEAN' },\r\n            confidence: { type: 'NUMBER' },\r\n          },\r\n          required: ['vendor_name', 'invoice_number', 'total', 'currency', 'states_bank_details_changed', 'confidence'],\r\n        },\r\n      },\r\n    };\r\n    const rest = Object.assign({}, j);\r\n    delete rest.file_b64; // keep memory small: the file is only needed for the AI call\r\n    return { json: Object.assign(rest, { payload }) };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "14672925-f1a1-b3d0-72dd-030daaf36de5",
+      "name": "Build Gemini extraction request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Config').first().json.geminiModel }}:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "4a0acb57-1cda-258f-9b16-49c46dba94c4",
+      "name": "Gemini – extract invoice fields",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Config').first().json.financeEmail }}",
+        "subject": "=⚠️ Invoice could not be read automatically",
+        "message": "={{ '<p>The AI extraction step failed for an invoice email. Please process it manually.</p><p><b>Error:</b> ' + ($json.error && $json.error.message ? $json.error.message : 'unknown') + '</p>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "f25f633d-fb49-18d0-6f3e-6c6738e4a820",
+      "name": "Gmail – extraction failed alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1680,
+        -170
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function geminiRaw(j) {\n      return (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((p) => p.text || '').join('');\n    }\n    function geminiJson(j) {\n      const t = geminiRaw(j);\n      try { return JSON.parse(t); } catch (e) {\n        const m = t.match(/\\{[\\s\\S]*\\}/);\n        if (m) { try { return JSON.parse(m[0]); } catch (e2) { /* fall through */ } }\n        return null;\n      }\n    }\nconst cfg = $('Config').first().json;\r\n    const src = $('Build Gemini extraction request').all();\r\n    const out = [];\r\n    const num = (v) => { const n = parseFloat(v); return isNaN(n) ? null : n; };\r\n    const today = new Date(); today.setHours(0, 0, 0, 0);\r\n    $input.all().forEach((it, i) => {\r\n      const idx = it.pairedItem && it.pairedItem.item !== undefined ? it.pairedItem.item : i;\r\n      const s = (src[idx] || src[0]).json;\r\n      const d = geminiJson(it.json) || {};\r\n      const lines = Array.isArray(d.line_items) ? d.line_items : [];\r\n      const subtotal = num(d.subtotal), tax = num(d.tax_amount) || 0, total = num(d.total);\r\n      const sumLines = lines.reduce((a, l) => a + (num(l.amount) || 0), 0);\r\n      const flags = [], critical = [];\r\n      if (!d.vendor_name) critical.push('Vendor name could not be read');\r\n      if (total === null) critical.push('Invoice total could not be read');\r\n      if (!d.invoice_number) flags.push('No invoice number found');\r\n      if (!['USD', 'GBP', 'EUR', 'CAD', 'AUD'].includes(String(d.currency || '').toUpperCase())) flags.push('Unusual or missing currency');\r\n      if (lines.length && subtotal !== null && Math.abs(sumLines - subtotal) > cfg.tolerance)\r\n        flags.push('Line items add up to ' + sumLines.toFixed(2) + ' but subtotal says ' + subtotal.toFixed(2));\r\n      if (subtotal !== null && total !== null && Math.abs(subtotal + tax - total) > cfg.tolerance)\r\n        flags.push('Subtotal + tax (' + (subtotal + tax).toFixed(2) + ') does not equal total (' + total.toFixed(2) + ')');\r\n      if (subtotal && tax / subtotal > 0.25) flags.push('Tax rate of ' + ((tax / subtotal) * 100).toFixed(1) + '% looks too high');\r\n      const inv = d.invoice_date ? new Date(d.invoice_date) : null;\r\n      const due = d.due_date ? new Date(d.due_date) : null;\r\n      if (inv && due && due < inv) flags.push('Due date is before the invoice date');\r\n      if (inv && inv > new Date(today.getTime() + 2 * 86400000)) flags.push('Invoice is dated in the future');\r\n      if (due && due < today) flags.push('Invoice is already overdue');\r\n      if ((d.confidence || 0) < 0.7) flags.push('Low AI extraction confidence (' + Math.round((d.confidence || 0) * 100) + '%)');\r\n      const key = (String(d.vendor_name || '') + '|' + String(d.invoice_number || '')).toLowerCase().replace(/[^a-z0-9|]/g, '');\r\n      out.push({\r\n        json: Object.assign({}, s, {\r\n          vendor: d.vendor_name || '', invoiceNumber: d.invoice_number || '', poNumber: d.po_number || '',\r\n          invoiceDate: d.invoice_date || '', dueDate: d.due_date || '', currency: String(d.currency || '').toUpperCase(),\r\n          subtotal, tax, total, paymentTerms: d.payment_terms || '', lineItems: lines, lineItemCount: lines.length,\r\n          bankDetailsChanged: d.states_bank_details_changed === true, confidence: d.confidence || 0,\r\n          invoiceKey: key, flags, critical,\r\n        }),\r\n      });\r\n    });\r\n    return out;"
+      },
+      "id": "471c1ed1-35e4-9f0a-79fa-6baf1c653e54",
+      "name": "Parse & validate invoice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Config').first().json.ledgerTab }}"
+        },
+        "options": {}
+      },
+      "id": "79affac1-9461-0f4f-7e6a-74a218534f3f",
+      "name": "Read ledger",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2160,
+        0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\r\n    const invoices = $('Parse & validate invoice').all();\r\n    const ledger = $input.all().map((i) => i.json).filter((r) => r.invoice_key);\r\n    const dayDiff = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);\r\n    const byVendor = {};\r\n    ledger.forEach((r) => { (byVendor[r.vendor] = byVendor[r.vendor] || []).push(r); });\r\n    return invoices.map((it) => {\r\n      const j = it.json;\r\n      const flags = j.flags.slice();\r\n      const exact = ledger.find((r) => r.invoice_key === j.invoiceKey);\r\n      const near = ledger.find(\r\n        (r) => r.vendor === j.vendor && r.invoice_key !== j.invoiceKey && Math.abs(parseFloat(r.total) - j.total) < 0.005 &&\r\n          (!r.invoice_date || !j.invoiceDate || dayDiff(r.invoice_date, j.invoiceDate) <= cfg.dupWindowDays)\r\n      );\r\n      const hist = byVendor[j.vendor] || [];\r\n      const avg = hist.length ? hist.reduce((a, r) => a + (parseFloat(r.total) || 0), 0) / hist.length : 0;\r\n      if (near) flags.push('Same vendor and amount as invoice ' + near.invoice_number + ' (possible duplicate with new number)');\r\n      if (hist.length >= 2 && j.total > avg * 2.5) flags.push('Amount is ' + (j.total / avg).toFixed(1) + 'x this vendor\\'s average');\r\n      return {\r\n        json: Object.assign({}, j, { flags, duplicate: !!exact, possibleDuplicate: !!near, newVendor: hist.length === 0, vendorHistoryCount: hist.length, vendorAvg: Math.round(avg * 100) / 100 }),\r\n      };\r\n    });"
+      },
+      "id": "af196fbe-87cc-8146-2659-2db6cce133bd",
+      "name": "Duplicate, vendor & anomaly check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\r\n    const j = $json;\r\n    const reasons = [];\r\n    let decision = 'AUTO', risk = 0;\r\n    if (j.duplicate) {\r\n      decision = 'REJECT'; risk = 100; reasons.push('Exact duplicate of an invoice already in the ledger');\r\n    } else if (j.critical.length) {\r\n      decision = 'REJECT'; risk = 90; j.critical.forEach((c) => reasons.push(c));\r\n    } else {\r\n      if (j.bankDetailsChanged) { risk += 50; reasons.push('Invoice says bank details changed - verify by phone with a known contact before paying (common fraud pattern)'); }\r\n      if (j.possibleDuplicate) risk += 30;\r\n      if (j.newVendor) { risk += 15; reasons.push('First invoice from this vendor'); }\r\n      j.flags.forEach((x) => { risk += 10; reasons.push(x); });\r\n      if (j.total > cfg.autoApproveLimit) { risk += 10; reasons.push('Above the ' + j.currency + ' ' + cfg.autoApproveLimit + ' auto-approve limit'); }\r\n      if (reasons.length) decision = 'APPROVAL';\r\n    }\r\n    return { json: Object.assign({}, j, { decision, riskScore: Math.min(100, risk), reasons }) };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "667a5172-b8e9-993c-57c9-41c9ff00b50e",
+      "name": "Decision engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c5bc0ed6-dc6f-7ad4-80ef-00fb4fab59ba",
+                    "leftValue": "={{ $json.decision === 'AUTO' }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Auto-approve"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "207b0986-dfc8-0d08-d8aa-7489119a5886",
+                    "leftValue": "={{ $json.decision === 'APPROVAL' }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Needs approval"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d750aa82-94ce-77a6-7e13-a2ec652f54a7",
+                    "leftValue": "={{ $json.decision === 'REJECT' }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Reject"
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "7ee84927-58ff-3a93-76be-29a67127ce9a",
+      "name": "Route by decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f25379e3-0426-64fa-40e1-42235f58df45",
+              "name": "status",
+              "value": "AUTO_APPROVED",
+              "type": "string"
+            },
+            {
+              "id": "c57ced89-0cf8-e619-c501-c3ff17a064c7",
+              "name": "approvedBy",
+              "value": "policy-engine",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "45c7f409-5494-6b54-2d9c-b7f7cd2fe943",
+      "name": "Status: AUTO_APPROVED",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3120,
+        -170
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "function esc(s) {\n      return String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n    }\n    function money(n, cur) {\n      const v = Number(n);\n      return (cur ? cur + ' ' : '') + (isNaN(v) ? '-' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));\n    }\nconst j = $json;\r\n    const rows = (j.lineItems || []).slice(0, 8).map((l) => '<tr><td>' + esc(l.description) + '</td><td align=\"right\">' + esc(l.quantity) + '</td><td align=\"right\">' + money(l.amount) + '</td></tr>').join('');\r\n    const reasons = j.reasons.map((r) => '<li>' + esc(r) + '</li>').join('');\r\n    const color = j.riskScore >= 50 ? '#b42318' : j.riskScore >= 25 ? '#b54708' : '#067647';\r\n    const html =\r\n      '<div style=\"font-family:Arial,sans-serif;max-width:620px\">' +\r\n      '<h2 style=\"margin:0 0 4px\">Invoice approval needed</h2>' +\r\n      '<p style=\"margin:0 0 12px;color:#555\">' + esc(j.vendor) + ' &middot; #' + esc(j.invoiceNumber) + '</p>' +\r\n      '<p style=\"font-size:26px;margin:8px 0\"><b>' + money(j.total, j.currency) + '</b> <span style=\"font-size:14px;color:#555\">due ' + esc(j.dueDate || 'n/a') + '</span></p>' +\r\n      '<p style=\"color:' + color + '\"><b>Risk score: ' + j.riskScore + '/100</b></p>' +\r\n      '<p><b>Why a human is needed:</b></p><ul>' + reasons + '</ul>' +\r\n      (rows ? '<table width=\"100%\" cellpadding=\"4\" style=\"border-top:1px solid #ddd;border-collapse:collapse\"><tr><th align=\"left\">Item</th><th align=\"right\">Qty</th><th align=\"right\">Amount</th></tr>' + rows + '</table>' : '') +\r\n      '<p style=\"color:#777;font-size:12px\">File: ' + esc(j.fileName) + ' &middot; From: ' + esc(j.from) + ' &middot; AI confidence ' + Math.round(j.confidence * 100) + '%</p></div>';\r\n    return { json: Object.assign({}, j, { approvalHtml: html }) };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "1cd18f9c-7915-5200-ee24-44099bb594a6",
+      "name": "Build approval email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "sendTo": "={{ $('Config').first().json.approverEmail }}",
+        "subject": "={{ 'Approval needed: ' + $json.vendor + ' – ' + $json.currency + ' ' + $json.total + ' (risk ' + $json.riskScore + ')' }}",
+        "message": "={{ $json.approvalHtml }}",
+        "responseType": "approval",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "✅ Approve for payment",
+            "disapproveLabel": "❌ Reject invoice"
+          }
+        },
+        "options": {}
+      },
+      "id": "33ae941a-0b21-5a7e-a260-54bcba932270",
+      "name": "Gmail – request approval (waits)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3360,
+        0
+      ],
+      "webhookId": "c4af2bd3-ec9a-1c75-7401-d6be0ff9e6d6"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\r\n    const inv = $('Build approval email').all();\r\n    return $input.all().map((it, i) => {\r\n      const j = (inv[$runIndex + i] || inv[0]).json; // one run per loop iteration\r\n      const ok = !!(it.json.data && it.json.data.approved === true);\r\n      return { json: Object.assign({}, j, { status: ok ? 'APPROVED_BY_MANAGER' : 'REJECTED_BY_MANAGER', approvedBy: ok ? cfg.approverEmail : '' }) };\r\n    });"
+      },
+      "id": "b9c47977-7d97-0b4f-be2c-d541af0cd303",
+      "name": "Attach approval decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1469f3e5-6e1a-2b6b-12d0-1ae823d67337",
+              "name": "status",
+              "value": "REJECTED_POLICY",
+              "type": "string"
+            },
+            {
+              "id": "6cb9cd39-e0ed-7bc2-82b0-b6fecd820405",
+              "name": "approvedBy",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "0b47794f-c3be-927c-12b7-f701925481a4",
+      "name": "Status: REJECTED_POLICY",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3120,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Config').first().json.financeEmail }}",
+        "subject": "={{ '🚫 Invoice rejected automatically: ' + ($json.vendor || 'unknown vendor') + ' #' + $json.invoiceNumber }}",
+        "message": "={{ '<p>This invoice was blocked by policy and was <b>not</b> queued for payment.</p><ul><li>' + $json.reasons.join('</li><li>') + '</li></ul><p>File: ' + $json.fileName + '</p>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "57b28c53-de26-0faf-fa7b-cf599ba2b9d7",
+      "name": "Gmail – rejection notice",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        3360,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\r\n    const j = $json;\r\n    const approved = ['AUTO_APPROVED', 'APPROVED_BY_MANAGER'].includes(j.status);\r\n    let pay = '', saving = '';\r\n    if (approved) {\r\n      const today = new Date(); today.setHours(0, 0, 0, 0);\r\n      let d = j.dueDate ? new Date(j.dueDate) : new Date(today.getTime() + 14 * 86400000);\r\n      d = new Date(d.getTime() - cfg.payDaysBeforeDue * 86400000);\r\n      if (d < today) d = today;\r\n      while (d.getDay() === 0 || d.getDay() === 6) d = new Date(d.getTime() - 86400000); // never pay on a weekend\r\n      if (d < today) d = new Date(today.getTime() + ((8 - today.getDay()) % 7 || 1) * 86400000);\r\n      pay = d.toISOString().slice(0, 10);\r\n      const m = String(j.paymentTerms || '').match(/(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+)/); // e.g. \"2/10 net 30\"\r\n      if (m && j.total) saving = (j.total * parseFloat(m[1]) / 100).toFixed(2);\r\n    }\r\n    return {\r\n      json: {\r\n        processed_at: new Date().toISOString(), invoice_key: j.invoiceKey, vendor: j.vendor, invoice_number: j.invoiceNumber,\r\n        po_number: j.poNumber, invoice_date: j.invoiceDate, due_date: j.dueDate, currency: j.currency, subtotal: j.subtotal,\r\n        tax: j.tax, total: j.total, status: j.status, risk_score: j.riskScore, flags: (j.reasons || []).join(' | '),\r\n        approved_by: j.approvedBy, scheduled_payment_date: pay, early_pay_saving: saving, source_email: j.from, file_name: j.fileName,\r\n      },\r\n    };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "209337fb-174b-f2bb-a2ce-866daf2a476c",
+      "name": "Build ledger row & payment plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3840,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Config').first().json.ledgerTab }}"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "processed_at": "={{ $json.processed_at }}",
+            "invoice_key": "={{ $json.invoice_key }}",
+            "vendor": "={{ $json.vendor }}",
+            "invoice_number": "={{ $json.invoice_number }}",
+            "po_number": "={{ $json.po_number }}",
+            "invoice_date": "={{ $json.invoice_date }}",
+            "due_date": "={{ $json.due_date }}",
+            "currency": "={{ $json.currency }}",
+            "subtotal": "={{ $json.subtotal }}",
+            "tax": "={{ $json.tax }}",
+            "total": "={{ $json.total }}",
+            "status": "={{ $json.status }}",
+            "risk_score": "={{ $json.risk_score }}",
+            "flags": "={{ $json.flags }}",
+            "approved_by": "={{ $json.approved_by }}",
+            "scheduled_payment_date": "={{ $json.scheduled_payment_date }}",
+            "early_pay_saving": "={{ $json.early_pay_saving }}",
+            "source_email": "={{ $json.source_email }}",
+            "file_name": "={{ $json.file_name }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_key",
+              "displayName": "invoice_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "vendor",
+              "displayName": "vendor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "po_number",
+              "displayName": "po_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "invoice_date",
+              "displayName": "invoice_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "due_date",
+              "displayName": "due_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "subtotal",
+              "displayName": "subtotal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "tax",
+              "displayName": "tax",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "risk_score",
+              "displayName": "risk_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "flags",
+              "displayName": "flags",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approved_by",
+              "displayName": "approved_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "scheduled_payment_date",
+              "displayName": "scheduled_payment_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "early_pay_saving",
+              "displayName": "early_pay_saving",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source_email",
+              "displayName": "source_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "file_name",
+              "displayName": "file_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "443d33c2-9de6-532a-fddb-abaf5a737aec",
+      "name": "Append to ledger",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4080,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Config').first().json.financeEmail }}",
+        "subject": "={{ '[' + $json.status + '] ' + $json.vendor + ' #' + $json.invoice_number + ' – ' + $json.currency + ' ' + $json.total }}",
+        "message": "={{ '<p><b>Status:</b> ' + $json.status + '<br><b>Scheduled payment:</b> ' + ($json.scheduled_payment_date || 'not scheduled') + '<br><b>Early-pay saving:</b> ' + ($json.early_pay_saving || 'none') + '<br><b>Risk score:</b> ' + $json.risk_score + '</p>' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "efceb6f6-5642-31ee-3ed0-75853db36a84",
+      "name": "Gmail – processing receipt",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4080,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 17
+            }
+          ]
+        }
+      },
+      "id": "220eea46-4512-2bb6-8888-caa28d0169c3",
+      "name": "Schedule – daily AP digest",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Config').first().json.ledgerTab }}"
+        },
+        "options": {}
+      },
+      "id": "e48ecd30-6021-fbc3-3f7c-2504f057eec3",
+      "name": "Read ledger (digest)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1200,
+        680
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json).filter((r) => r.invoice_key);\r\n    const today = new Date(); today.setHours(0, 0, 0, 0);\r\n    const inDays = (d) => (new Date(d) - today) / 86400000;\r\n    const sum = (arr) => arr.reduce((a, r) => a + (parseFloat(r.total) || 0), 0);\r\n    const approved = rows.filter((r) => ['AUTO_APPROVED', 'APPROVED_BY_MANAGER'].includes(r.status));\r\n    const rejected = rows.filter((r) => String(r.status).startsWith('REJECTED'));\r\n    const dupBlocked = rejected.filter((r) => /duplicate/i.test(r.flags || ''));\r\n    const dueSoon = approved.filter((r) => r.scheduled_payment_date && inDays(r.scheduled_payment_date) >= 0 && inDays(r.scheduled_payment_date) <= 7);\r\n    const overdue = approved.filter((r) => r.due_date && inDays(r.due_date) < 0);\r\n    const vendors = {};\r\n    approved.forEach((r) => { vendors[r.vendor] = (vendors[r.vendor] || 0) + (parseFloat(r.total) || 0); });\r\n    const top = Object.entries(vendors).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([vendor, total]) => ({ vendor, total: Math.round(total * 100) / 100 }));\r\n    const high = rows.filter((r) => parseFloat(r.risk_score) >= 50);\r\n    const savings = approved.reduce((a, r) => a + (parseFloat(r.early_pay_saving) || 0), 0);\r\n    return [{\r\n      json: {\r\n        asOf: today.toISOString().slice(0, 10), invoicesTotal: rows.length, approvedCount: approved.length, approvedValue: Math.round(sum(approved) * 100) / 100,\r\n        rejectedCount: rejected.length, duplicateValueBlocked: Math.round(sum(dupBlocked) * 100) / 100, highRiskCount: high.length,\r\n        dueSoon: dueSoon.map((r) => ({ vendor: r.vendor, invoice: r.invoice_number, total: r.total, currency: r.currency, payOn: r.scheduled_payment_date })),\r\n        overdueCount: overdue.length, topVendors: top, earlyPaySavingsAvailable: Math.round(savings * 100) / 100,\r\n      },\r\n    }];"
+      },
+      "id": "b6fb3695-2928-69ea-5982-8577bb1fa1a4",
+      "name": "Compute AP metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $json;\r\n    const prompt =\r\n      'You are the finance controller writing a 5-sentence end-of-day accounts-payable briefing for a small business owner in the US/UK. ' +\r\n      'Be factual, plain English, no fluff. Mention anything that needs action (high-risk invoices, upcoming payments, blocked duplicates, savings). ' +\r\n      'Do not invent numbers: use only this data.\\n\\nDATA:\\n' + JSON.stringify(m);\r\n    return { json: Object.assign({}, m, { payload: { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4 } } }) };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "15e6dff6-8d5b-3340-d3f5-7448d1160798",
+      "name": "Build digest prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Config').first().json.geminiModel }}:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "ec93b5de-bc74-ff2d-7b9a-181c804d4200",
+      "name": "Gemini – digest narrative",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        680
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "function geminiRaw(j) {\n      return (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map((p) => p.text || '').join('');\n    }\n    function geminiJson(j) {\n      const t = geminiRaw(j);\n      try { return JSON.parse(t); } catch (e) {\n        const m = t.match(/\\{[\\s\\S]*\\}/);\n        if (m) { try { return JSON.parse(m[0]); } catch (e2) { /* fall through */ } }\n        return null;\n      }\n    }\nfunction esc(s) {\n      return String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n    }\n    function money(n, cur) {\n      const v = Number(n);\n      return (cur ? cur + ' ' : '') + (isNaN(v) ? '-' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));\n    }\nconst m = $('Build digest prompt').first().json;\r\n    const narrative = geminiRaw($json) || 'AI summary unavailable - figures below are still accurate.';\r\n    const dueRows = m.dueSoon.map((r) => '<tr><td>' + esc(r.vendor) + '</td><td>#' + esc(r.invoice) + '</td><td align=\"right\">' + money(r.total, r.currency) + '</td><td>' + esc(r.payOn) + '</td></tr>').join('') || '<tr><td colspan=\"4\">Nothing scheduled in the next 7 days</td></tr>';\r\n    const top = m.topVendors.map((v) => '<li>' + esc(v.vendor) + ' – ' + money(v.total) + '</li>').join('');\r\n    const html =\r\n      '<div style=\"font-family:Arial,sans-serif;max-width:640px\"><h2>AP daily digest – ' + esc(m.asOf) + '</h2>' +\r\n      '<p style=\"line-height:1.5\">' + esc(narrative).replace(/\\n/g, '<br>') + '</p>' +\r\n      '<table cellpadding=\"6\" style=\"background:#f6f7f9;border-radius:8px;width:100%\"><tr>' +\r\n      '<td><b>' + m.invoicesTotal + '</b><br>processed</td><td><b>' + money(m.approvedValue) + '</b><br>approved value</td>' +\r\n      '<td><b>' + m.rejectedCount + '</b><br>rejected</td><td><b>' + money(m.duplicateValueBlocked) + '</b><br>duplicates blocked</td></tr></table>' +\r\n      '<h3>Payments due in 7 days</h3><table width=\"100%\" cellpadding=\"4\"><tr><th align=\"left\">Vendor</th><th align=\"left\">Invoice</th><th align=\"right\">Amount</th><th align=\"left\">Pay on</th></tr>' + dueRows + '</table>' +\r\n      (top ? '<h3>Top vendors by approved spend</h3><ul>' + top + '</ul>' : '') + '</div>';\r\n    return { json: { html, subject: 'AP digest ' + m.asOf + ' – ' + m.approvedCount + ' approved, ' + m.rejectedCount + ' rejected' } };",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "dd737595-d911-5628-337c-8a5b940aba8d",
+      "name": "Format digest email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Config').first().json.financeEmail }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5ded4da7-3de5-91bb-1eda-53d34cd04ae6",
+      "name": "Gmail – send digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2400,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "064e1a41-fe9d-a3e3-357a-b2634a35f1f8",
+      "name": "Approve one at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        3264,
+        85
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1 · Intake\nGmail trigger → pull PDF/image attachments → Gemini reads the invoice into structured JSON.",
+        "height": 204,
+        "width": 1440,
+        "color": 7
+      },
+      "id": "e9f24ac6-bf21-bb12-82b8-8c291b2c7548",
+      "name": "Note: ## 1 · Intake",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2 · Guardrails\nMath check (lines → subtotal → tax → total), date sanity, duplicate & near-duplicate detection, vendor anomaly vs history, and the classic \"our bank details changed\" fraud signal.",
+        "height": 204,
+        "width": 1200,
+        "color": 6
+      },
+      "id": "84f536f0-f0e8-ca19-6d03-4940042d7158",
+      "name": "Note: ## 2 · Guardrails",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3 · Decision\nPolicy engine routes: auto-approve small clean invoices, ask a human (Gmail approve/reject buttons, workflow pauses) when risky, reject duplicates/unreadable. Everything is logged + payment date scheduled (never on weekends).",
+        "height": 204,
+        "width": 1200,
+        "color": 5
+      },
+      "id": "244b1b0e-fca7-f184-6395-2eb1aeaaed10",
+      "name": "Note: ## 3 · Decision",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        -408
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Setup\nEdit ONLY the Config node: sheetId, approverEmail, financeEmail.\nSheet needs a tab called Ledger with the header row from sample-data/ledger-header.csv.",
+        "height": 221,
+        "width": 1200,
+        "color": 3
+      },
+      "id": "265afa6c-c6c1-4057-ebbe-27e49c92c403",
+      "name": "Note: ## Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        720,
+        374
+      ]
+    }
+  ],
+  "connections": {
+    "Gmail Trigger – New invoice email": {
+      "main": [
+        [
+          {
+            "node": "Extract invoice attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract invoice attachments": {
+      "main": [
+        [
+          {
+            "node": "Invoice file found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice file found?": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip – no invoice file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule – daily AP digest": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Digest run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Digest run?": {
+      "main": [
+        [
+          {
+            "node": "Read ledger (digest)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Gemini extraction request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Gemini extraction request": {
+      "main": [
+        [
+          {
+            "node": "Gemini – extract invoice fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini – extract invoice fields": {
+      "main": [
+        [
+          {
+            "node": "Parse & validate invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail – extraction failed alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & validate invoice": {
+      "main": [
+        [
+          {
+            "node": "Read ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read ledger": {
+      "main": [
+        [
+          {
+            "node": "Duplicate, vendor & anomaly check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate, vendor & anomaly check": {
+      "main": [
+        [
+          {
+            "node": "Decision engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision engine": {
+      "main": [
+        [
+          {
+            "node": "Route by decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by decision": {
+      "main": [
+        [
+          {
+            "node": "Status: AUTO_APPROVED",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build approval email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Status: REJECTED_POLICY",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build approval email": {
+      "main": [
+        [
+          {
+            "node": "Approve one at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approve one at a time": {
+      "main": [
+        [
+          {
+            "node": "Build ledger row & payment plan",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail – request approval (waits)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail – request approval (waits)": {
+      "main": [
+        [
+          {
+            "node": "Attach approval decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach approval decision": {
+      "main": [
+        [
+          {
+            "node": "Approve one at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: AUTO_APPROVED": {
+      "main": [
+        [
+          {
+            "node": "Build ledger row & payment plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status: REJECTED_POLICY": {
+      "main": [
+        [
+          {
+            "node": "Gmail – rejection notice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build ledger row & payment plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build ledger row & payment plan": {
+      "main": [
+        [
+          {
+            "node": "Append to ledger",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Gmail – processing receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read ledger (digest)": {
+      "main": [
+        [
+          {
+            "node": "Compute AP metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute AP metrics": {
+      "main": [
+        [
+          {
+            "node": "Build digest prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest prompt": {
+      "main": [
+        [
+          {
+            "node": "Gemini – digest narrative",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini – digest narrative": {
+      "main": [
+        [
+          {
+            "node": "Format digest email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format digest email": {
+      "main": [
+        [
+          {
+            "node": "Gmail – send digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

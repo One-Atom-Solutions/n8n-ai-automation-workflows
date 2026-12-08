@@ -1,0 +1,1 @@
+ticket_id,created_at,name,email,order_id,intent,sentiment,urgency,status,auto_resolved,confidence,summary,ai_reply,escalation_reasons,resolved_at,sla_breached,redactions

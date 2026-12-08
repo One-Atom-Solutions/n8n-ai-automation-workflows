@@ -1,0 +1,6 @@
+order_id,customer_email,customer_name,item,price,currency,status,carrier,tracking_number,order_date,delivery_date,promised_date
+NW-10482,YOUR_TEST_EMAIL@gmail.com,Test Customer,Trailhead Rain Jacket,64.00,USD,Delivered,UPS,1Z999AA10123456784,2026-12-01,2026-12-04,2026-12-05
+NW-10483,YOUR_TEST_EMAIL@gmail.com,Test Customer,Alpine Down Parka,189.00,USD,Delivered,FedEx,794644790138,2026-12-01,2026-12-03,2026-12-06
+NW-10484,YOUR_TEST_EMAIL@gmail.com,Test Customer,Summit Hiking Boots,142.50,GBP,In transit,DHL,JD014600006281,2026-11-30,,2026-12-04
+NW-10485,YOUR_TEST_EMAIL@gmail.com,Test Customer,Merino Base Layer,38.00,USD,Delivered,USPS,9400111899223197428490,2025-10-02,2025-10-09,2025-10-10
+NW-10486,someone.else@example.com,Other Person,Trail Daypack,55.00,USD,Delivered,UPS,1Z999AA10123456799,2026-12-02,2026-12-05,2026-12-06

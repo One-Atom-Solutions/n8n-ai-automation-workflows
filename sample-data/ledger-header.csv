@@ -1,0 +1,1 @@
+processed_at,invoice_key,vendor,invoice_number,po_number,invoice_date,due_date,currency,subtotal,tax,total,status,risk_score,flags,approved_by,scheduled_payment_date,early_pay_saving,source_email,file_name
